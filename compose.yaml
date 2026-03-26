@@ -1,0 +1,141 @@
+services:
+  postgres:
+    image: postgres:latest
+    container_name: n8n-postgres
+    restart: no # Manual restart untuk local development
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB}
+    volumes:
+      - ./data/postgres:/var/lib/postgresql
+    ports:
+      - "5432:5432" # Expose untuk debugging/tools eksternal
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -h localhost -U ${POSTGRES_USER} -d ${POSTGRES_DB}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:latest
+    container_name: n8n-redis
+    restart: no # Manual restart untuk local development
+    environment:
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
+    command: >
+      sh -c "redis-server
+      --appendonly yes
+      --requirepass $$REDIS_PASSWORD"
+    volumes:
+      - ./data/redis:/data
+    ports:
+      - "6379:6379" # Expose untuk debugging/tools eksternal
+    sysctls:
+      - net.core.somaxconn=511
+    healthcheck:
+      test:
+        ["CMD", "sh", "-c", "redis-cli -a $$REDIS_PASSWORD ping | grep PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  n8n:
+    image: n8nio/n8n:stable
+    container_name: n8n
+    restart: no # Manual restart untuk local development
+
+    # Resource Limits - Lebih longgar untuk local
+    deploy:
+      resources:
+        limits:
+          cpus: "4.0" # Lebih besar untuk development
+          memory: 4G
+        reservations:
+          cpus: "0.25" # Lebih kecil minimum
+          memory: 256M
+
+    # Ports
+    ports:
+      - "${N8N_PORT:-5678}:5678"
+
+    # Environment Variables
+    environment:
+      # Database
+      - DB_TYPE=postgresdb
+      - DB_POSTGRESDB_HOST=postgres
+      - DB_POSTGRESDB_PORT=5432
+      - DB_POSTGRESDB_DATABASE=${POSTGRES_DB}
+      - DB_POSTGRESDB_USER=${POSTGRES_USER}
+      - DB_POSTGRESDB_PASSWORD=${POSTGRES_PASSWORD}
+
+      # n8n Configuration
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY}
+      - N8N_HOST=${N8N_HOST}
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=${N8N_PROTOCOL}
+      - NODE_ENV=development
+      - WEBHOOK_URL=${WEBHOOK_URL}
+
+      # Timezone
+      - GENERIC_TIMEZONE=${GENERIC_TIMEZONE}
+      - TZ=${TZ}
+
+      # Development Features
+      - N8N_LOG_LEVEL=debug # Verbose logging untuk debugging
+      - N8N_LOG_OUTPUT=console # Log ke console
+      - N8N_DIAGNOSTICS_ENABLED=true # Enable diagnostics
+
+      # Security - Lebih permissive untuk local
+      - N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=false
+      - N8N_SECURE_COOKIE=false
+
+      # Features
+      - N8N_RUNNERS_ENABLED=true
+      - N8N_METRICS=${N8N_METRICS:-true}
+
+      # Executions - Lebih permissive untuk testing
+      - EXECUTIONS_TIMEOUT=${EXECUTIONS_TIMEOUT:-600} # 10 menit untuk testing
+      - EXECUTIONS_TIMEOUT_MAX=${EXECUTIONS_TIMEOUT_MAX:-7200} # 2 jam max
+      - EXECUTIONS_DATA_SAVE_ON_ERROR=all
+      - EXECUTIONS_DATA_SAVE_ON_SUCCESS=all
+      - EXECUTIONS_DATA_SAVE_MANUAL_EXECUTIONS=true
+
+      # Function & Code Nodes - Enable untuk development
+      - NODE_FUNCTION_ALLOW_EXTERNAL=*
+      - NODE_FUNCTION_ALLOW_BUILTIN=*
+
+      # Redis Configuration - Queue & Cache
+      - QUEUE_BULL_REDIS_HOST=redis
+      - QUEUE_BULL_REDIS_PORT=6379
+      - QUEUE_BULL_REDIS_PASSWORD=${REDIS_PASSWORD}
+      - QUEUE_BULL_REDIS_DB=0
+      - N8N_REDIS_HOST=redis
+      - N8N_REDIS_PORT=6379
+      - N8N_REDIS_PASSWORD=${REDIS_PASSWORD}
+
+    # Volumes
+    volumes:
+      - ./data/n8n:/home/node/.n8n
+      - ./data/files:/files
+
+    # Health check
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:5678/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+    # Dependencies
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+# Volumes menggunakan folder lokal untuk kemudahan backup dan akses
+# Tidak perlu deklarasi volume karena menggunakan bind mount
